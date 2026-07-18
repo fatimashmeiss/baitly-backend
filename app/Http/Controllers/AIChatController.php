@@ -8,11 +8,24 @@ use Illuminate\Support\Facades\Http;
 
 class AIChatController extends Controller
 {
-    private string $pythonAiServiceUrl = 'http://127.0.0.1:5000/chat';
+    private string $pythonAiServiceUrl;
 
     private string $outOfScopeReply = 'Sorry, I can only help with Baitly dorm-related questions and website actions. You can ask me about finding a dorm, room prices, booking steps, payments, reviews, maintenance requests, notifications, or how to use Baitly.';
 
     private string $greetingReply = 'Hi! I’m Baitly Bot 🤖 I can help you find suitable dorms, compare room prices, understand booking steps, payments, reviews, maintenance requests, and other Baitly website actions.';
+
+    public function __construct()
+    {
+        $baseUrl = rtrim(
+            (string) config(
+                'services.python_ai.url',
+                'http://127.0.0.1:5000'
+            ),
+            '/'
+        );
+
+        $this->pythonAiServiceUrl = $baseUrl . '/chat';
+    }
 
     public function chat(Request $request)
     {
@@ -43,12 +56,14 @@ class AIChatController extends Controller
         try {
             $dorms = $this->getDormDataForAI();
 
-            $response = Http::timeout(20)->post($this->pythonAiServiceUrl, [
-                'message' => $message,
-                'user_type' => $request->input('user_type'),
-                'resident_id' => $request->input('resident_id'),
-                'dorms' => $dorms,
-            ]);
+            $response = Http::connectTimeout(15)
+                ->timeout(90)
+                ->post($this->pythonAiServiceUrl, [
+                    'message' => $message,
+                    'user_type' => $request->input('user_type'),
+                    'resident_id' => $request->input('resident_id'),
+                    'dorms' => $dorms,
+                ]);
 
             if (!$response->successful()) {
                 return response()->json([
@@ -60,7 +75,7 @@ class AIChatController extends Controller
             return response()->json($response->json());
         } catch (\Exception $e) {
             return response()->json([
-                'reply' => 'Sorry, I could not connect to the Python AI service. Please make sure the Python AI service is running on port 5000.',
+                'reply' => 'Sorry, I could not connect to the Python AI service. Please try again in a moment.',
                 'message' => $e->getMessage(),
             ], 500);
         }
@@ -74,7 +89,11 @@ class AIChatController extends Controller
     private function isGreetingOnly(string $message): bool
     {
         $cleanMessage = strtolower(trim($message));
-        $cleanMessage = preg_replace('/[^\p{L}\p{N}\s]/u', '', $cleanMessage);
+        $cleanMessage = preg_replace(
+            '/[^\p{L}\p{N}\s]/u',
+            '',
+            $cleanMessage
+        );
 
         $greetings = [
             'hi',
@@ -213,6 +232,7 @@ class AIChatController extends Controller
         }
 
         $hasNumber = preg_match('/\b\d{2,5}\b/', $text);
+
         $hasHousingClue =
             str_contains($text, '$') ||
             str_contains($text, 'under') ||
@@ -221,7 +241,7 @@ class AIChatController extends Controller
             str_contains($text, 'near') ||
             str_contains($text, 'looking for');
 
-        return $hasNumber && $hasHousingClue;
+        return (bool) ($hasNumber && $hasHousingClue);
     }
 
     private function getDormDataForAI(): array
@@ -233,25 +253,31 @@ class AIChatController extends Controller
         ])->get();
 
         return $dorms->map(function ($dorm) {
-            $rooms = $dorm->rooms->map(function ($room) {
-                return [
-                    'room_id' => $room->room_id,
-                    'dorm_id' => $room->dorm_id,
-                    'room_number' => $room->room_number,
-                    'room_type' => $room->room_type,
-                    'room_capacity' => $room->room_capacity,
-                    'current_occupancy' => $room->current_occupancy,
-                    'occupancy_limit' => $room->occupancy_limit,
-                    'room_price' => $room->room_price,
-                    'availability_status' => $room->availability_status,
-                    'facilities' => $room->facilities->map(function ($facility) {
-                        return [
-                            'facility_id' => $facility->facility_id,
-                            'facility_name' => $facility->facility_name,
-                        ];
-                    })->values()->toArray(),
-                ];
-            })->values()->toArray();
+            $rooms = $dorm->rooms
+                ->map(function ($room) {
+                    return [
+                        'room_id' => $room->room_id,
+                        'dorm_id' => $room->dorm_id,
+                        'room_number' => $room->room_number,
+                        'room_type' => $room->room_type,
+                        'room_capacity' => $room->room_capacity,
+                        'current_occupancy' => $room->current_occupancy,
+                        'occupancy_limit' => $room->occupancy_limit,
+                        'room_price' => $room->room_price,
+                        'availability_status' => $room->availability_status,
+                        'facilities' => $room->facilities
+                            ->map(function ($facility) {
+                                return [
+                                    'facility_id' => $facility->facility_id,
+                                    'facility_name' => $facility->facility_name,
+                                ];
+                            })
+                            ->values()
+                            ->toArray(),
+                    ];
+                })
+                ->values()
+                ->toArray();
 
             $lowestPrice = collect($rooms)
                 ->pluck('room_price')
@@ -275,19 +301,25 @@ class AIChatController extends Controller
                 'rating' => $dorm->rating,
                 'base_price' => $lowestPrice,
                 'rooms' => $rooms,
-                'images' => $dorm->images->map(function ($image) {
-                    return [
-                        'image_id' => $image->image_id,
-                        'image_url' => $image->image_url,
-                    ];
-                })->values()->toArray(),
-                'reviews' => $dorm->reviews->map(function ($review) {
-                    return [
-                        'review_id' => $review->review_id,
-                        'rating' => $review->rating,
-                        'review_comment' => $review->review_comment,
-                    ];
-                })->values()->toArray(),
+                'images' => $dorm->images
+                    ->map(function ($image) {
+                        return [
+                            'image_id' => $image->image_id,
+                            'image_url' => $image->image_url,
+                        ];
+                    })
+                    ->values()
+                    ->toArray(),
+                'reviews' => $dorm->reviews
+                    ->map(function ($review) {
+                        return [
+                            'review_id' => $review->review_id,
+                            'rating' => $review->rating,
+                            'review_comment' => $review->review_comment,
+                        ];
+                    })
+                    ->values()
+                    ->toArray(),
             ];
         })->values()->toArray();
     }

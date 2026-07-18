@@ -35,4 +35,22 @@ return [
         ],
     ],
 
+    /*
+    |--------------------------------------------------------------------------
+    | Python AI Service
+    |--------------------------------------------------------------------------
+    |
+    | The local version uses the Python service running on port 5000.
+    | The deployed version receives its Render URL through the
+    | PYTHON_AI_SERVICE_URL environment variable.
+    |
+    */
+
+    'python_ai' => [
+        'url' => env(
+            'PYTHON_AI_SERVICE_URL',
+            'http://127.0.0.1:5000'
+        ),
+    ],
+
 ];
